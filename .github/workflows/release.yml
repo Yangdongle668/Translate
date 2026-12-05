@@ -41,6 +41,26 @@ jobs:
             assert.match(result.translatedText, /\p{Script=Han}/u);
             console.log('Google translation: ' + result.translatedText);
           }
+
+          const longText = 'The river flows quietly through the city. '.repeat(170) +
+            '\r\n\r\nMy favorite fruit is the pineapple.';
+          assert(longText.length > 6000);
+          const long = await fetch('http://127.0.0.1:3000/v1/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: longText, target: 'zh-CN' }),
+            signal: AbortSignal.timeout(35_000),
+          });
+          const longResult = await long.json();
+          if ([429, 502, 504].includes(long.status) && longResult.error?.code?.startsWith('UPSTREAM_')) {
+            console.log('::warning::Live long translation unavailable: ' + longResult.error.code);
+          } else {
+            assert.equal(long.status, 200);
+            assert.equal(longResult.target, 'zh-CN');
+            assert.match(longResult.translatedText, /\r\n\r\n/);
+            assert.match(longResult.translatedText.split('\r\n\r\n').at(-1), /菠萝|凤梨/);
+            console.log('Live Google translation verified the full ' + longText.length + '-character input.');
+          }
           JS
       - name: Show deployment logs
         if: failure() && hashFiles('Translate/compose.yaml') != ''
@@ -63,4 +83,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" './client/dist/Translate.exe' --verify-tag --title "Translate $env:GITHUB_REF_NAME" --notes '下载 Translate.exe。在服务器地址填入部署 IP，再输入文本即可翻译。'
+          gh release create "$env:GITHUB_REF_NAME" './client/dist/Translate.exe' --verify-tag --title "Translate $env:GITHUB_REF_NAME" --notes '下载 Translate.exe，填写已部署服务器的 IP。支持自动分段翻译长文、显示进度和取消。'

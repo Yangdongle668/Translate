@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_url='https://github.com/Yangdongle668/Translate.git'
-repo_ref="${TRANSLATE_REF:-v1.0.4}"
+repo_ref="${TRANSLATE_REF:-v1.1.0}"
 
 fail() {
     printf '部署失败：%s\n' "$*" >&2

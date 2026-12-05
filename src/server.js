@@ -121,8 +121,15 @@ export function createTranslationServer(apiToken, { allowAnonymous = false } = {
       }
 
       const input = translationInput(await readJson(request));
+      if (response.destroyed) return;
       limitRequest?.(request.socket.remoteAddress);
-      const translation = await translateWithGoogle(input);
+
+      const client = new AbortController();
+      response.once("close", () => {
+        if (!response.writableFinished) client.abort();
+      });
+      const translation = await translateWithGoogle(input, client.signal);
+      if (response.destroyed) return;
       sendJson(response, 200, translation);
     } catch (error) {
       if (response.destroyed) return;

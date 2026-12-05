@@ -101,7 +101,17 @@ namespace Translate
             checkTimer.Tick += CheckServer;
             address.TextChanged += (sender, args) => ScheduleServerCheck();
             source.TextChanged += (sender, args) => UpdateButtons();
-            translate.Click += async (sender, args) => await TranslateAsync();
+            translate.Click += async (sender, args) =>
+            {
+                if (translationRequest == null)
+                {
+                    await TranslateAsync();
+                    return;
+                }
+                SetStatus(message, "正在取消…", "Muted");
+                translate.IsEnabled = false;
+                translationRequest.Cancel();
+            };
             copy.Click += CopyResult;
             window.PreviewKeyDown += async (sender, args) =>
             {
@@ -133,8 +143,9 @@ namespace Translate
         {
             Uri origin;
             var idle = translationRequest == null;
-            translate.IsEnabled = idle && !string.IsNullOrWhiteSpace(source.Text) &&
-                ServerClient.TryParseAddress(address.Text, out origin);
+            translate.IsEnabled = idle
+                ? !string.IsNullOrWhiteSpace(source.Text) && ServerClient.TryParseAddress(address.Text, out origin)
+                : !translationRequest.IsCancellationRequested;
             copy.IsEnabled = idle && result.Text.Length > 0;
         }
 
@@ -204,17 +215,35 @@ namespace Translate
                 return;
             }
 
+            var input = source.Text;
             var sourceCode = ((Language)sourceLanguage.SelectedItem).Code;
             var targetCode = ((Language)targetLanguage.SelectedItem).Code;
             using (var request = new CancellationTokenSource())
             {
                 translationRequest = request;
                 result.Clear();
-                SetStatus(message, "正在翻译…", "Muted");
+                SetStatus(message, "正在翻译 0%…", "Muted");
                 SetBusy(true);
+                var progress = new Progress<TranslationProgress>(update =>
+                {
+                    if (closing || translationRequest != request) return;
+                    if (update.Text.Length > 0) result.AppendText(update.Text);
+                    if (request.IsCancellationRequested) return;
+
+                    var percent = (int)(100.0 * update.Processed / input.Length);
+                    if (update.RetryAfter > TimeSpan.Zero)
+                    {
+                        var seconds = Math.Ceiling(update.RetryAfter.TotalSeconds);
+                        SetStatus(message, "正在限流等待，" + seconds + " 秒后继续（" + percent + "%）。", "Muted");
+                    }
+                    else
+                    {
+                        SetStatus(message, "正在翻译 " + percent + "%…", "Muted");
+                    }
+                });
                 try
                 {
-                    var response = await api.TranslateAsync(origin, source.Text, sourceCode, targetCode, request.Token);
+                    var response = await api.TranslateAsync(origin, input, sourceCode, targetCode, request.Token, progress);
                     if (closing) return;
                     result.Text = response.Text;
                     SetStatus(connection, "服务已连接", "Success");
@@ -236,9 +265,15 @@ namespace Translate
                         SetStatus(message, "无法连接服务器。请检查 IP、端口和防火墙。", "Danger");
                     }
                 }
-                catch (TaskCanceledException)
+                catch (OperationCanceledException)
                 {
-                    if (!closing) SetStatus(message, "等待服务器响应超时，请重试。", "Danger");
+                    if (!closing)
+                    {
+                        if (request.IsCancellationRequested)
+                            SetStatus(message, "已取消翻译。", "Muted");
+                        else
+                            SetStatus(message, "等待服务器响应超时，请重试。", "Danger");
+                    }
                 }
                 catch (SerializationException)
                 {
@@ -254,6 +289,7 @@ namespace Translate
 
         private void SetBusy(bool busy)
         {
+            translate.Content = busy ? "取消" : "翻译";
             address.IsReadOnly = busy;
             source.IsReadOnly = busy;
             sourceLanguage.IsEnabled = !busy;

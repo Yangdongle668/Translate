@@ -134,7 +134,7 @@
                     </DockPanel>
                     <Grid Grid.Row="1">
                         <TextBox x:Name="SourceText" Style="{StaticResource Editor}" BorderBrush="{StaticResource Accent}"
-                                 MaxLength="65536" AutomationProperties.Name="原文"/>
+                                 AutomationProperties.Name="原文"/>
                         <TextBlock Text="输入要翻译的文本" Margin="1,0" FontSize="19" IsHitTestVisible="False"
                                    Foreground="{StaticResource Muted}">
                             <TextBlock.Style>
