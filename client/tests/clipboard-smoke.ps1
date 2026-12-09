@@ -12,18 +12,23 @@ $executable = Join-Path $directory 'ClipboardSmoke.exe'
 $program = @'
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Markup;
 using System.Windows.Threading;
 using Translate;
 
 internal static class ClipboardSmoke
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         try
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            VerifyAddressSetup(args[0], args[1]);
             var window = new Window { ShowActivated = false, ShowInTaskbar = false };
             window.Show();
             var received = new List<string>();
@@ -73,6 +78,48 @@ internal static class ClipboardSmoke
         }
     }
 
+    private static void VerifyAddressSetup(string executable, string profile)
+    {
+        var client = Assembly.LoadFile(executable);
+        string xaml;
+        using (var reader = new StreamReader(client.GetManifestResourceStream("Translate.MainWindow.xaml")))
+            xaml = reader.ReadToEnd();
+
+        var controller = client.GetType("Translate.TranslationWindow", true);
+        const BindingFlags settings = BindingFlags.NonPublic | BindingFlags.Static;
+        var address = controller.GetField("AddressFile", settings);
+        var localAddress = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Translate", "server.txt");
+        Require(address != null && (string)address.GetValue(null) == localAddress, "Address storage must be local to the user.");
+
+        var fixture = Path.Combine(profile, "server.txt");
+        address.SetValue(null, fixture);
+        controller.GetField("PreferencesFile", settings).SetValue(null, Path.Combine(profile, "preferences.txt"));
+        using (var api = (IDisposable)Activator.CreateInstance(client.GetType("Translate.ServerClient", true), true))
+        {
+            CheckAddress(xaml, controller, api, "");
+            const string savedAddress = "198.51.100.77";
+            File.WriteAllText(fixture, savedAddress);
+            CheckAddress(xaml, controller, api, savedAddress);
+        }
+        Console.WriteLine("Release address is empty on first use and restored only from the user's local profile.");
+    }
+
+    private static void CheckAddress(string xaml, Type controller, IDisposable api, string expected)
+    {
+        var window = (Window)XamlReader.Parse(xaml);
+        Activator.CreateInstance(controller, BindingFlags.Instance | BindingFlags.NonPublic,
+            null, new object[] { window, api }, null);
+        try
+        {
+            Require(((TextBox)window.FindName("ServerAddress")).Text == expected, "Unexpected initial server address.");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static void WaitForCopy(List<string> received, int count, string expected)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
@@ -106,9 +153,9 @@ try {
     $arguments += (Join-Path $client 'ClipboardMonitor.cs'), $fixture
     & (Join-Path $framework 'csc.exe') @arguments
     if ($LASTEXITCODE -ne 0) { throw 'Compiling the clipboard test failed.' }
-    & $executable
+    & $executable (Join-Path $client 'dist\Translate.exe') $directory
     if ($LASTEXITCODE -ne 0) { throw 'The Windows clipboard smoke test failed.' }
 } finally {
-    foreach ($file in @($fixture, $executable)) { [IO.File]::Delete($file) }
+    foreach ($file in @($fixture, $executable, (Join-Path $directory 'server.txt'))) { [IO.File]::Delete($file) }
     [IO.Directory]::Delete($directory)
 }

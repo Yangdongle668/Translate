@@ -33,7 +33,7 @@ curl -fsS http://127.0.0.1:3000/v1/translate \
 ## Windows 客户端
 
 1. 下载并运行 [Translate.exe](https://github.com/Yangdongle668/Translate/releases/latest/download/Translate.exe)。
-2. 在「服务器地址」填入海外服务器的公网 IPv4 地址，例如 `203.0.113.10`。客户端默认使用 HTTP 和 3000 端口，会自动检查连接并记住可用地址。
+2. 首次使用时，在「服务器地址」手动填写海外服务器的公网 IP。灰色的 `203.0.113.10` 是输入提示。客户端默认使用 HTTP 和 3000 端口，连接成功后将地址保存到当前 Windows 用户的 `%LOCALAPPDATA%\Translate\server.txt`。
 3. 粘贴原文会自动翻译。手动输入时可点「翻译」或按 Ctrl + Enter。默认自动检测源语言，翻译为简体中文。
 
 勾选窗口顶部的「复制即翻译」后，只要程序在运行，在其他应用里新复制的文字就会发送到当前翻译服务器。新的原文会接替正在翻译的内容。应用会记住开关和目标语言，切换语言后会重译当前原文。

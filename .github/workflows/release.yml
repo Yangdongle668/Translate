@@ -78,7 +78,7 @@ jobs:
       - name: Build portable client
         shell: pwsh
         run: ./client/build.ps1
-      - name: Verify Windows clipboard monitoring
+      - name: Verify clipboard and server address setup
         shell: pwsh
         run: ./client/tests/clipboard-smoke.ps1
       - name: Publish Translate.exe
@@ -86,4 +86,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" './client/dist/Translate.exe' --verify-tag --title "Translate $env:GITHUB_REF_NAME" --notes '勾选「复制即翻译」即可在其他应用复制文字并自动翻译。直接粘贴也会触发翻译。原文和译文标题旁分别提供清空和复制。'
+          gh release create "$env:GITHUB_REF_NAME" './client/dist/Translate.exe' --verify-tag --title "Translate $env:GITHUB_REF_NAME" --notes '首次使用时手动填写服务器 IP。地址保存在当前 Windows 用户的本机配置中。支持复制即翻译、粘贴自动翻译和一键清空。'
