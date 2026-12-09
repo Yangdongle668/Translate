@@ -46,6 +46,7 @@ namespace Translate
 
     internal sealed class TranslationWindow
     {
+        private const string ReadyMessage = "Ctrl + Enter 翻译";
         private static readonly Language[] Languages =
         {
             new Language("简体中文", "zh-CN"), new Language("繁体中文", "zh-TW"),
@@ -55,8 +56,10 @@ namespace Translate
             new Language("阿拉伯语", "ar"), new Language("印地语", "hi"), new Language("泰语", "th"),
             new Language("越南语", "vi"), new Language("印度尼西亚语", "id"), new Language("土耳其语", "tr")
         };
-        private static readonly string AddressFile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Translate", "server.txt");
+        private static readonly string SettingsDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Translate");
+        private static readonly string AddressFile = Path.Combine(SettingsDirectory, "server.txt");
+        private static readonly string PreferencesFile = Path.Combine(SettingsDirectory, "preferences.txt");
 
         private readonly Window window;
         private readonly ServerClient api;
@@ -69,10 +72,17 @@ namespace Translate
         private readonly TextBlock message;
         private readonly Button translate;
         private readonly Button copy;
+        private readonly Button clear;
+        private readonly CheckBox clipboardToggle;
+        private readonly ClipboardMonitor clipboard;
         private readonly DispatcherTimer checkTimer;
+        private readonly DispatcherTimer translationTimer;
+        private DispatcherOperation pendingPaste;
         private CancellationTokenSource checkRequest;
         private CancellationTokenSource translationRequest;
         private string savedAddress;
+        private bool translationComplete;
+        private bool queuedFromClipboard;
         private bool closing;
 
         internal TranslationWindow(Window window, ServerClient api)
@@ -88,19 +98,45 @@ namespace Translate
             message = (TextBlock)window.FindName("Message");
             translate = (Button)window.FindName("TranslateButton");
             copy = (Button)window.FindName("CopyButton");
+            clear = (Button)window.FindName("ClearButton");
+            clipboardToggle = (CheckBox)window.FindName("ClipboardToggle");
 
             sourceLanguage.Items.Add(new Language("自动识别", "auto"));
             foreach (var language in Languages) sourceLanguage.Items.Add(language);
             targetLanguage.ItemsSource = Languages;
             sourceLanguage.SelectedIndex = 0;
-            targetLanguage.SelectedIndex = 0;
+            var preferences = ReadPreferences();
+            targetLanguage.SelectedItem = Array.Find(Languages, language => language.Code == preferences[0]) ?? Languages[0];
+            clipboardToggle.IsChecked = preferences[1] == "true";
 
             savedAddress = ReadAddress();
             address.Text = savedAddress;
+            clipboard = new ClipboardMonitor(window, ReceiveClipboardText);
             checkTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
             checkTimer.Tick += CheckServer;
-            address.TextChanged += (sender, args) => ScheduleServerCheck();
-            source.TextChanged += (sender, args) => UpdateButtons();
+            translationTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            translationTimer.Tick += async (sender, args) => await TranslateAsync(true);
+
+            address.TextChanged += (sender, args) =>
+            {
+                CancelPendingPaste();
+                ResetTranslation();
+                ScheduleServerCheck();
+            };
+            source.TextChanged += (sender, args) => ResetTranslation();
+            sourceLanguage.SelectionChanged += (sender, args) => TranslateWithNewLanguage();
+            targetLanguage.SelectionChanged += (sender, args) =>
+            {
+                SavePreferences();
+                TranslateWithNewLanguage();
+            };
+            clipboardToggle.Checked += ClipboardOptionChanged;
+            clipboardToggle.Unchecked += ClipboardOptionChanged;
+            DataObject.AddPastingHandler(source, SourcePasting);
+            DataObject.AddCopyingHandler(window, (sender, args) =>
+            {
+                if (!args.IsDragDrop) ClipboardMonitor.MarkOwnCopy(args.DataObject);
+            });
             translate.Click += async (sender, args) =>
             {
                 if (translationRequest == null)
@@ -113,6 +149,7 @@ namespace Translate
                 translationRequest.Cancel();
             };
             copy.Click += CopyResult;
+            clear.Click += ClearSource;
             window.PreviewKeyDown += async (sender, args) =>
             {
                 if (args.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
@@ -122,6 +159,7 @@ namespace Translate
             window.Loaded += (sender, args) =>
             {
                 ScheduleServerCheck();
+                UpdateClipboardMonitor();
                 if (string.IsNullOrWhiteSpace(address.Text)) address.Focus();
                 else source.Focus();
             };
@@ -129,8 +167,98 @@ namespace Translate
             {
                 closing = true;
                 StopServerCheck();
+                clipboard.Stop();
+                translationTimer.Stop();
+                CancelPendingPaste();
                 if (translationRequest != null) translationRequest.Cancel();
             };
+        }
+
+        private void ClipboardOptionChanged(object sender, RoutedEventArgs args)
+        {
+            if (window.IsLoaded) UpdateClipboardMonitor();
+            SavePreferences();
+        }
+
+        private void UpdateClipboardMonitor()
+        {
+            var enabled = clipboardToggle.IsChecked == true;
+            if (!clipboard.SetEnabled(enabled))
+            {
+                clipboardToggle.IsChecked = false;
+                SetStatus(message, "无法开启复制即翻译。", "Danger");
+            }
+            if (!enabled && queuedFromClipboard && translationTimer.IsEnabled)
+            {
+                translationTimer.Stop();
+                SetStatus(message, ReadyMessage, "Muted");
+            }
+        }
+
+        private void ReceiveClipboardText(string text)
+        {
+            if (closing || clipboardToggle.IsChecked != true) return;
+
+            CancelPendingPaste();
+            if (source.Text != text) source.Text = text;
+            QueueTranslation(true);
+        }
+
+        private void SourcePasting(object sender, DataObjectPastingEventArgs args)
+        {
+            CancelPendingPaste();
+            // WPF raises Pasting before it updates the text box.
+            pendingPaste = window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+            {
+                pendingPaste = null;
+                if (!args.CommandCancelled) QueueTranslation();
+            }));
+        }
+
+        private void CancelPendingPaste()
+        {
+            if (pendingPaste == null) return;
+            pendingPaste.Abort();
+            pendingPaste = null;
+        }
+
+        private void TranslateWithNewLanguage()
+        {
+            ResetTranslation();
+            QueueTranslation();
+        }
+
+        private void QueueTranslation(bool fromClipboard = false)
+        {
+            if (closing || translationComplete || translationRequest != null || string.IsNullOrWhiteSpace(source.Text))
+                return;
+
+            queuedFromClipboard = fromClipboard;
+            translationTimer.Stop();
+            SetStatus(message, "准备翻译…", "Muted");
+            translationTimer.Start();
+        }
+
+        private void ClearSource(object sender, RoutedEventArgs args)
+        {
+            clipboard.IgnoreCurrent();
+            CancelPendingPaste();
+            if (source.Text.Length == 0) ResetTranslation();
+            else source.Clear();
+            source.Focus();
+        }
+
+        private void ResetTranslation()
+        {
+            translationTimer.Stop();
+            var previous = translationRequest;
+            translationRequest = null;
+            translationComplete = false;
+            if (previous != null) previous.Cancel();
+
+            result.Clear();
+            SetStatus(message, ReadyMessage, "Muted");
+            UpdateButtons();
         }
 
         private void SetStatus(TextBlock label, string text, string color)
@@ -143,10 +271,12 @@ namespace Translate
         {
             Uri origin;
             var idle = translationRequest == null;
+            translate.Content = idle ? "翻译" : "取消";
             translate.IsEnabled = idle
                 ? !string.IsNullOrWhiteSpace(source.Text) && ServerClient.TryParseAddress(address.Text, out origin)
                 : !translationRequest.IsCancellationRequested;
             copy.IsEnabled = idle && result.Text.Length > 0;
+            clear.IsEnabled = source.Text.Length > 0;
         }
 
         private void StopServerCheck()
@@ -198,20 +328,21 @@ namespace Translate
             }
         }
 
-        private async Task TranslateAsync()
+        private async Task TranslateAsync(bool automatic = false)
         {
-            if (translationRequest != null) return;
+            translationTimer.Stop();
+            if (closing || translationRequest != null || (automatic && translationComplete)) return;
             Uri origin;
             if (!ServerClient.TryParseAddress(address.Text, out origin))
             {
                 SetStatus(message, "请输入服务器的 IP 地址。", "Danger");
-                address.Focus();
+                if (!automatic) address.Focus();
                 return;
             }
             if (string.IsNullOrWhiteSpace(source.Text))
             {
                 SetStatus(message, "请输入要翻译的文本。", "Danger");
-                source.Focus();
+                if (!automatic) source.Focus();
                 return;
             }
 
@@ -221,14 +352,14 @@ namespace Translate
             using (var request = new CancellationTokenSource())
             {
                 translationRequest = request;
+                translationComplete = false;
                 result.Clear();
                 SetStatus(message, "正在翻译 0%…", "Muted");
-                SetBusy(true);
+                UpdateButtons();
                 var progress = new Progress<TranslationProgress>(update =>
                 {
-                    if (closing || translationRequest != request) return;
+                    if (!IsCurrent(request) || request.IsCancellationRequested) return;
                     if (update.Text.Length > 0) result.AppendText(update.Text);
-                    if (request.IsCancellationRequested) return;
 
                     var percent = (int)(100.0 * update.Processed / input.Length);
                     if (update.RetryAfter > TimeSpan.Zero)
@@ -244,8 +375,10 @@ namespace Translate
                 try
                 {
                     var response = await api.TranslateAsync(origin, input, sourceCode, targetCode, request.Token, progress);
-                    if (closing) return;
+                    if (!IsCurrent(request)) return;
+                    request.Token.ThrowIfCancellationRequested();
                     result.Text = response.Text;
+                    translationComplete = true;
                     SetStatus(connection, "服务已连接", "Success");
                     SaveAddress();
                     var language = Array.Find(Languages,
@@ -255,11 +388,11 @@ namespace Translate
                 }
                 catch (TranslationException error)
                 {
-                    if (!closing) SetStatus(message, error.Message, "Danger");
+                    if (IsCurrent(request)) SetStatus(message, error.Message, "Danger");
                 }
                 catch (HttpRequestException)
                 {
-                    if (!closing)
+                    if (IsCurrent(request))
                     {
                         SetStatus(connection, "连接失败", "Danger");
                         SetStatus(message, "无法连接服务器。请检查 IP、端口和防火墙。", "Danger");
@@ -267,7 +400,7 @@ namespace Translate
                 }
                 catch (OperationCanceledException)
                 {
-                    if (!closing)
+                    if (IsCurrent(request))
                     {
                         if (request.IsCancellationRequested)
                             SetStatus(message, "已取消翻译。", "Muted");
@@ -277,31 +410,29 @@ namespace Translate
                 }
                 catch (SerializationException)
                 {
-                    if (!closing) SetStatus(message, "服务器响应无法识别，请检查部署地址。", "Danger");
+                    if (IsCurrent(request)) SetStatus(message, "服务器响应无法识别，请检查部署地址。", "Danger");
                 }
                 finally
                 {
-                    translationRequest = null;
-                    if (!closing) SetBusy(false);
+                    if (IsCurrent(request))
+                    {
+                        translationRequest = null;
+                        UpdateButtons();
+                    }
                 }
             }
         }
 
-        private void SetBusy(bool busy)
+        private bool IsCurrent(CancellationTokenSource request)
         {
-            translate.Content = busy ? "取消" : "翻译";
-            address.IsReadOnly = busy;
-            source.IsReadOnly = busy;
-            sourceLanguage.IsEnabled = !busy;
-            targetLanguage.IsEnabled = !busy;
-            UpdateButtons();
+            return !closing && translationRequest == request;
         }
 
         private void CopyResult(object sender, RoutedEventArgs args)
         {
             try
             {
-                Clipboard.SetText(result.Text);
+                ClipboardMonitor.CopyText(result.Text);
                 SetStatus(message, "译文已复制", "Success");
             }
             catch (ExternalException)
@@ -315,6 +446,31 @@ namespace Translate
             try { return File.ReadAllText(AddressFile); }
             catch (IOException) { return ""; }
             catch (UnauthorizedAccessException) { return ""; }
+        }
+
+        private static string[] ReadPreferences()
+        {
+            try
+            {
+                var values = File.ReadAllLines(PreferencesFile);
+                if (values.Length == 2) return values;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return new[] { "", "false" };
+        }
+
+        private void SavePreferences()
+        {
+            var language = targetLanguage.SelectedItem as Language;
+            if (language == null) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(PreferencesFile));
+                File.WriteAllLines(PreferencesFile, new[] { language.Code, clipboardToggle.IsChecked == true ? "true" : "false" });
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private void SaveAddress()

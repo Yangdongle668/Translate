@@ -34,6 +34,7 @@ foreach ($assembly in @(
     $arguments += '/reference:' + (Join-Path $framework $assembly)
 }
 $arguments += Join-Path $PSScriptRoot 'App.cs'
+$arguments += Join-Path $PSScriptRoot 'ClipboardMonitor.cs'
 $arguments += Join-Path $PSScriptRoot 'ServerClient.cs'
 
 & $compiler @arguments

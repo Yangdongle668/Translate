@@ -49,6 +49,13 @@
             </Setter>
         </Style>
 
+        <Style x:Key="PaneButton" TargetType="{x:Type Button}" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="10,0,0,0"/>
+        </Style>
+
         <Style x:Key="Editor" TargetType="{x:Type TextBox}">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
@@ -78,7 +85,15 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <TextBlock Text="翻译" FontSize="32" FontWeight="Bold" Margin="0,0,0,17"/>
+        <Grid Margin="0,0,0,17">
+            <TextBlock Text="翻译" FontSize="32" FontWeight="Bold"/>
+            <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="White"
+                    BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="9" Padding="12,8">
+                <CheckBox x:Name="ClipboardToggle" Content="复制即翻译" FontWeight="SemiBold"
+                          Foreground="{StaticResource Ink}" VerticalContentAlignment="Center"
+                          ToolTip="开启后，新复制的文本会发送到当前翻译服务器。"/>
+            </Border>
+        </Grid>
 
         <Border Grid.Row="1" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1"
                 CornerRadius="12" Padding="16,11" Margin="0,0,0,16">
@@ -128,14 +143,18 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <DockPanel LastChildFill="False" Margin="0,0,0,16">
-                        <TextBlock Text="原文" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="原文" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Button x:Name="ClearButton" Content="清空" Style="{StaticResource PaneButton}"
+                                    AutomationProperties.Name="清空原文和译文" IsEnabled="False"/>
+                        </StackPanel>
                         <ComboBox x:Name="SourceLanguage" DockPanel.Dock="Right" Style="{StaticResource LanguagePicker}"
                                   AutomationProperties.Name="源语言"/>
                     </DockPanel>
                     <Grid Grid.Row="1">
                         <TextBox x:Name="SourceText" Style="{StaticResource Editor}" BorderBrush="{StaticResource Accent}"
                                  AutomationProperties.Name="原文"/>
-                        <TextBlock Text="输入要翻译的文本" Margin="1,0" FontSize="19" IsHitTestVisible="False"
+                        <TextBlock Text="粘贴或输入要翻译的文本" Margin="1,0" FontSize="19" IsHitTestVisible="False"
                                    Foreground="{StaticResource Muted}">
                             <TextBlock.Style>
                                 <Style TargetType="{x:Type TextBlock}">
@@ -158,7 +177,11 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <DockPanel LastChildFill="False" Margin="0,0,0,16">
-                        <TextBlock Text="译文" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="译文" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Button x:Name="CopyButton" Content="复制译文" Style="{StaticResource PaneButton}"
+                                    IsEnabled="False"/>
+                        </StackPanel>
                         <ComboBox x:Name="TargetLanguage" DockPanel.Dock="Right" Style="{StaticResource LanguagePicker}"
                                   AutomationProperties.Name="目标语言"/>
                     </DockPanel>
@@ -172,14 +195,11 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="Message" Text="Ctrl + Enter 翻译" Foreground="{StaticResource Muted}"
                        Margin="0,0,16,0" VerticalAlignment="Center" TextWrapping="Wrap"
                        AutomationProperties.LiveSetting="Polite"/>
-            <Button x:Name="CopyButton" Grid.Column="1" Content="复制译文" Style="{StaticResource ActionButton}"
-                    Margin="0,0,10,0" IsEnabled="False"/>
-            <Button x:Name="TranslateButton" Grid.Column="2" Content="翻译" Style="{StaticResource ActionButton}"
+            <Button x:Name="TranslateButton" Grid.Column="1" Content="翻译" Style="{StaticResource ActionButton}"
                     Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}" Foreground="White"
                     MinWidth="110" IsEnabled="False"/>
         </Grid>
